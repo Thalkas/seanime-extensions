@@ -81,12 +81,14 @@ function init() {
                     undefined,              // status
                     undefined,              // genres
                     undefined,              // averageScoreGreater
+                    undefined,              // extra param present in the real binding (not in docs)
                     next.season as any,
                     next.year,
                     undefined,              // format
                     false,                  // isAdult
                 )
 
+                log("listAnime page " + page + " keys: " + (res ? Object.keys(res).join(",") : "null"))
                 const pageData = res && res.Page ? res.Page : null
                 const media: any[] = pageData && pageData.media ? pageData.media : []
 
