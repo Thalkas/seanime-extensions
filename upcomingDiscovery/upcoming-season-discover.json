@@ -1,7 +1,7 @@
 {
   "id": "upcoming-season-discover",
   "name": "Upcoming Season (Discover)",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "language": "typescript",
   "type": "plugin",
   "description": "Adds an 'Upcoming season' row with next season's anime to the Discover page.",
@@ -21,5 +21,4 @@
       ]
     }
   },
-  "isDevelopment": true
 }
