@@ -1,0 +1,25 @@
+{
+  "id": "upcoming-season-discover",
+  "name": "Upcoming Season (Discover)",
+  "version": "1.0.0",
+  "language": "typescript",
+  "type": "plugin",
+  "description": "Adds an 'Upcoming season' row with next season's anime to the Discover page.",
+  "author": "Thalkas",
+  "icon": "https://raw.githubusercontent.com/Thalkas/seanime-extensions/main/upcomingDiscovery/upcoming-season-discover-icon.png",
+  "website": "",
+  "readme": "",
+  "notes": "",
+  "lang": "multi",
+  "payloadURI": "https://raw.githubusercontent.com/Thalkas/seanime-extensions/main/upcomingDiscovery/upcoming-season-discover.ts",
+  "manifestURI": "https://raw.githubusercontent.com/Thalkas/seanime-extensions/main/upcomingDiscovery/upcoming-season-discover.json",
+  "plugin": {
+    "version": "1",
+    "permissions": {
+      "scopes": [
+        "anilist"
+      ]
+    }
+  },
+  "isDevelopment": true
+}
