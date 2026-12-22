@@ -431,15 +431,19 @@ function init() {
                 const e: any = fresh[id]
                 log("delete: fresh entry for " + id + " = " + (e ? JSON.stringify({ id: e.id, status: e.status }) : "not found"))
 
-                if (e && e.id) {
-                    step = "deleteEntry(" + e.id + ")"
-                    $anilist.deleteEntry(Number(e.id))
-                    step = "refresh after delete"
-                    $anilist.refreshAnimeCollection()
-                    entryMap = readCollection(false)
-                } else {
-                    // Already not on the list -> just bring the card in sync.
-                    entryMap = fresh
+                if (e.id > 0) {
+                    if (e) {
+                        step = "deleteEntry(" + e.id + ")"
+                        $anilist.deleteEntry(Number(e.id))
+                        step = "refresh after delete"
+                        $anilist.refreshAnimeCollection()
+                        entryMap = readCollection(false)
+                    } else {
+                        // Already not on the list -> just bring the card in sync.
+                        console.error("Already not on the list")
+                        entryMap = fresh
+                    } else {
+                    console.error("[upcoming-season] e.id is incorrect: " + e.id)
                 }
                 delete entryMap[id]
                 step = "update card"
