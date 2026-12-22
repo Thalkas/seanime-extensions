@@ -282,7 +282,7 @@ function init() {
             const ref = cardRefs[id]
             if (!ref) return
             const e = entryMap[id]
-            if (e && e.id) {
+            if (e) {
                 ref.add.setAttribute("class", "usc-add del")
                 ref.add.setAttribute("title", "Delete from list")
                 ref.st.setText(statusLabel(e.status))
@@ -318,7 +318,7 @@ function init() {
             const banner = m.bannerImage || cover
             const open = () => ctx.screen.navigateTo("/entry", { id: String(id) })
             const score = m.averageScore ? m.averageScore / 10 : 0
-            const entry = entryMap[id] && entryMap[id].id ? entryMap[id] : null
+            const entry = entryMap[id]
 
             const els = await Promise.all([
                 mk("div", "usc"),                                   // 0 card
@@ -398,94 +398,56 @@ function init() {
         }
 
         // ---- list actions: + adds to Planning, trash removes from the list ----
-               const busy: { [id: number]: boolean } = {}
-
-        async function waitForEntry(id: number, tries = 20): Promise<any> {
-            for (let i = 0; i < tries; i++) {
-                const map = readCollection(true)
-                if (map[id] && map[id].id) return map[id]
-                await new Promise((r) => ctx.setTimeout(r, 400))
-            }
-            return null
-        }
-
-        async function deleteViaGraphQL(entryId: number) {
-            const token: any = $database.anilist.getToken()
-            if (!token) throw new Error("no AniList token (login to AniList in Seanime)")
-            const res: any = await ctx.fetch("https://graphql.anilist.co", {
-                method: "POST",
-                headers: {
-                    "Content-Type": "application/json",
-                    "Accept": "application/json",
-                    "Authorization": "Bearer " + token,
-                },
-                body: JSON.stringify({
-                    query: "mutation($id:Int!){DeleteMediaListEntry(id:$id){deleted}}",
-                    variables: { id: entryId },
-                }),
-            })
-            const json: any = await res.json()
-            if (json && json.errors) throw new Error(JSON.stringify(json.errors))
-            log("DeleteMediaListEntry response: " + JSON.stringify(json).slice(0, 200))
-            return json
-        }
-
-        async function onAddClick(m: any) {
+        function onAddClick(m: any) {
             const id = m.id
-            log("click on " + id + ", entryMap has entry: " + !!(entryMap[id] && entryMap[id].id))
-            if (entryMap[id] && entryMap[id].id) {
+            if (entryMap[id]) {
                 deleteFromList(m)
                 return
             }
-            if (busy[id]) return
-            busy[id] = true
             try {
                 $anilist.addMediaToCollection([id])
                 $anilist.refreshAnimeCollection()
-                const e = await waitForEntry(id)
-                if (!e) {
-                    log("added " + id + " but no entry id after waiting")
-                    ctx.toast.error("Dodano, ale SeAnime jeszcze nie widzi wpisu — odśwież stronę")
-                    return
+                entryMap = readCollection(false)
+                if (!entryMap[id]) {
+                    entryMap[id] = { id: 0, status: "PLANNING", progress: 0, repeat: 0, score: 0 }
                 }
-                log("added " + id + ", entry id = " + e.id)
-                entryMap[id] = e
                 refreshCard(id)
                 ctx.toast.info("Added to Planning: " + pickTitle(m))
-            } catch (err) {
-                console.error("[upcoming-season] add failed: " + err)
+            } catch (e) {
+                console.error("[upcoming-season] add failed: " + e)
                 ctx.toast.error("Could not add to your list")
-            } finally {
-                busy[id] = false
             }
         }
 
-        async function deleteFromList(m: any) {
+        function deleteFromList(m: any) {
             const id = m.id
-            log("deleteFromList start for media " + id)
-            if (busy[id]) return
-            busy[id] = true
+            let step = "start"
             try {
+                // Seanime's cached collection can be stale right after adding (its entry id is then
+                // rejected by AniList), so for deleting we ask AniList for the CURRENT entry.
+                step = "fetch fresh collection"
+                $anilist.refreshAnimeCollection()
                 const fresh = readCollection(true)
                 const e: any = fresh[id]
                 log("delete: fresh entry for " + id + " = " + (e ? JSON.stringify({ id: e.id, status: e.status }) : "not found"))
 
                 if (e && e.id) {
-                    await deleteViaGraphQL(Number(e.id))
-                    log("DeleteMediaListEntry OK for entry " + e.id)
+                    step = "deleteEntry(" + e.id + ")"
+                    $anilist.deleteEntry(Number(e.id))
+                    step = "refresh after delete"
+                    $anilist.refreshAnimeCollection()
+                    entryMap = readCollection(false)
                 } else {
-                    log("no entry id for " + id + " – nothing to delete")
+                    // Already not on the list -> just bring the card in sync.
+                    entryMap = fresh
                 }
-
                 delete entryMap[id]
+                step = "update card"
                 refreshCard(id)
-                $anilist.refreshAnimeCollection()
                 ctx.toast.info("Removed from your list: " + pickTitle(m))
             } catch (err) {
-                console.error("[upcoming-season] delete failed: " + err)
-                ctx.toast.error("Could not remove from your list")
-            } finally {
-                busy[id] = false
+                console.error("[upcoming-season] delete failed at '" + step + "': " + err)
+                ctx.toast.error("Could not remove (" + step + ")")
             }
         }
 
