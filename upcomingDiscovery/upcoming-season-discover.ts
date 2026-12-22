@@ -348,20 +348,13 @@ function init() {
 
                 const section = await ctx.dom.createElement("div")
                 section.setAttribute(SECTION_ATTR, "1")
-                section.setAttribute("style", "padding:24px 32px 8px 32px;")
+                section.setAttribute("style", "padding:24px 0 8px 0;")
 
                 const heading = await ctx.dom.createElement("h2")
                 heading.setText("Upcoming Season")
                 heading.setAttribute(
                     "style",
-                    "font-size:28px;font-weight:700;line-height:1.2;margin:0;color:#e5e5e5;",
-                )
-
-                const bar = await ctx.dom.createElement("div")
-                bar.setAttribute(
-                    "style",
-                    "width:48px;height:3px;border-radius:2px;margin:8px 0 24px 0;" +
-                        "background:linear-gradient(90deg,#f472b6,#fb923c);",
+                    "font-size:28px;font-weight:700;line-height:1.2;margin:0 0 28px 0;color:#e5e5e5;",
                 )
 
                 const row = await ctx.dom.createElement("div")
@@ -379,7 +372,6 @@ function init() {
                 styleEl.setText(CSS)
                 section.append(styleEl)
                 section.append(heading)
-                section.append(bar)
                 section.append(row)
 
                 // The user may have left Discover while we were building the row.
