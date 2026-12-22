@@ -73,8 +73,8 @@ function init() {
             "query($season:MediaSeason,$year:Int,$page:Int,$perPage:Int){" +
             "Page(page:$page,perPage:$perPage){" +
             "media(season:$season,seasonYear:$year,type:ANIME,isAdult:false," +
-            "format_in:[TV,TV_SHORT,MOVIE,ONA],sort:POPULARITY_DESC){" +
-            "id format episodes averageScore bannerImage " +
+            "format_in:[TV,TV_SHORT,MOVIE,SPECIAL,OVA,ONA,MUSIC],sort:POPULARITY_DESC){" +
+            "id format episodes averageScore popularity bannerImage " +
             "startDate{year month day} " +
             "title{romaji english userPreferred} coverImage{large extraLarge}" +
             "}}}"
@@ -114,6 +114,23 @@ function init() {
                     log("empty/failed response: " + JSON.stringify(json && json.errors ? json.errors : json).slice(0, 300))
                     return
                 }
+
+                const FORMAT_ORDER: { [k: string]: number } = {
+                    MOVIE: 1,
+                    TV: 2,
+                    ONA: 3,
+                    TV_SHORT: 4,
+                    OVA: 5,
+                    SPECIAL: 6,
+                    MUSIC: 7,
+                }
+
+                media.sort((a: any, b: any) => {
+                    const fa = FORMAT_ORDER[a.format] || 99
+                    const fb = FORMAT_ORDER[b.format] || 99
+                    if (fa !== fb) return fa - fb
+                    return (b.popularity || 0) - (a.popularity || 0)
+                })
 
                 cachedItems = media.slice(0, MAX_ITEMS)
                 cachedKey = key
