@@ -36,14 +36,13 @@ function init() {
 
         function getCfg(key: string, fallback: string): string {
             try {
-                const fn = (typeof $userConfig !== "undefined" && $userConfig && $userConfig.get)
-                    ? $userConfig.get(key)
-                    : null
-                if (fn !== null && fn !== undefined && String(fn).trim() !== "") {
-                    return String(fn).trim()
+                // Seanime's API for values set in the extension's settings (manifest "userConfig").
+                const v: any = typeof $getUserPreference === "function" ? $getUserPreference(key) : null
+                if (v !== null && v !== undefined && String(v).trim() !== "") {
+                    return String(v).trim()
                 }
             } catch (e) {
-                // ignore if userConfig is unavailable
+                // fall through to the default
             }
             return fallback
         }
@@ -382,6 +381,7 @@ function init() {
             count: number
         }
         let activeRows: { [key: string]: RowState } = {}
+        let lastEndSection: any = null
 
         function removeAllRows() {
             const keys = Object.keys(activeRows)
@@ -393,6 +393,7 @@ function init() {
             }
             activeRows = {}
             cardRefs = {}
+            lastEndSection = null
         }
 
         function readCollection(bypass: boolean): { [id: number]: any } {
@@ -607,6 +608,7 @@ function init() {
             fallbackLabel: string,
             insertAfterHeading: string | null,
             includeStyle: boolean,
+            atEnd: boolean,
         ) {
             if (items.length === 0) return
 
@@ -671,6 +673,17 @@ function init() {
                 }
             }
 
+            if (atEnd) {
+                // After the last native section (or after our previous "end" row).
+                const target = lastEndSection || (await findLastNativeSection())
+                if (target) {
+                    target.after(section)
+                    lastEndSection = section
+                    log("inserted '" + rowKey + "' at the end of the page")
+                    return
+                }
+            }
+
             let anchor: any = null
             for (let i = 0; i < ANCHOR_SELECTORS.length; i++) {
                 anchor = await ctx.dom.queryOne(ANCHOR_SELECTORS[i])
@@ -678,7 +691,8 @@ function init() {
             }
             if (anchor) {
                 anchor.append(section)
-                log("appended '" + rowKey + "' at end of page")
+                if (atEnd) lastEndSection = section
+                log("appended '" + rowKey + "' at end of <" + (ANCHOR_SELECTORS[0]) + ">")
             } else {
                 section.remove()
                 delete activeRows[rowKey]
@@ -717,6 +731,37 @@ function init() {
             return null
         }
 
+        async function findLastNativeSection(): Promise<any> {
+            const heads = await ctx.dom.query(HEADING_SEL)
+            let items: { el: any; text: string }[] = []
+            for (let i = 0; i < heads.length; i++) {
+                const t = ((await heads[i].getText()) || "").trim()
+                if (!t) continue
+                if (t.indexOf("Upcoming Season") === 0 || t === "Newly Added") continue // our own rows
+                items.push({ el: heads[i], text: t })
+            }
+            // Section titles are usually one tag type (h2); card titles etc. must not count.
+            const h2 = items.filter((x) => String(x.el.tagName || "").toLowerCase() === "h2")
+            if (h2.length > 0) items = h2
+            log("section headings: " + items.map((x) => x.text).join(" | "))
+            if (items.length === 0) return null
+
+            const prevText = items.length > 1 ? items[items.length - 2].text : ""
+            let cur = items[items.length - 1].el
+            if (!prevText) return null
+            for (let level = 0; level < 12; level++) {
+                const parent = await cur.getParent()
+                if (!parent) return null
+                const ph = await parent.query(HEADING_SEL)
+                for (let j = 0; j < ph.length; j++) {
+                    const t = ((await ph[j].getText()) || "").trim()
+                    if (t === prevText) return cur
+                }
+                cur = parent
+            }
+            return null
+        }
+
         // ------------------------------------------------------------------
         // INJECTION & NAVIGATION
         // ------------------------------------------------------------------
@@ -728,6 +773,7 @@ function init() {
                 removeAllRows()
                 const path = currentPath
                 const settings = getSettings()
+                log("settings: " + JSON.stringify(settings))
 
                 const wantUpcoming =
                     (path === "/discover" && settings.upcomingOnDiscover) ||
@@ -752,6 +798,7 @@ function init() {
                         upcomingLabel,
                         path === "/discover" ? AFTER_HEADING : null,
                         !styleInjected,
+                        path === "/",
                     )
                     styleInjected = true
                 }
@@ -767,6 +814,7 @@ function init() {
                         "AniList",
                         null,
                         !styleInjected,
+                        true,
                     )
                     styleInjected = true
                 }
@@ -795,6 +843,7 @@ function init() {
                     if (currentPath === e.pathname) {
                         inject()
                         ctx.setTimeout(() => verifyInjected(), 2000)
+                        ctx.setTimeout(() => verifyInjected(), 6000)
                     }
                 }, 600)
             } else {
