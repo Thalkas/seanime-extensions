@@ -4,12 +4,12 @@
 /// <reference path="./core.d.ts" />
 
 /**
- * Upcoming Season (Discover)
+- Upcoming Season (Discover)
  *
- * Adds a row "Upcoming season · Winter 2027" with the anime of the NEXT season
- * to the Discover page. Data comes from AniList via $anilist.listAnime.
+- Adds a row "Upcoming season · Winter 2027" with the anime of the NEXT season
+- to the Discover page. Data comes from AniList via $anilist.listAnime.
  *
- * Season convention: Jan-Mar = Winter, Apr-Jun = Spring, Jul-Sep = Summer, Oct-Dec = Fall.
+- Season convention: Jan-Mar = Winter, Apr-Jun = Spring, Jul-Sep = Summer, Oct-Dec = Fall.
  */
 function init() {
     $ui.register((ctx) => {
@@ -220,7 +220,10 @@ function init() {
             "color:#d4d4d4;display:flex;align-items:center;justify-content:center;font-size:16px;cursor:pointer}" +
             ".usc-add:hover{background-color:#262626}" +
             ".usc-add.del{background-color:#262626;background-image:" + ICON_TRASH + "}" +
-            ".usc-st{margin-top:10px;text-align:center;font-size:13px;color:#777}" +
+            ".usc-st{margin-top:10px;text-align:center;font-size:13px;line-height:17px;color:#777}" +
+            ".usc-st:empty{display:none}" +
+            ".usc-dt{margin-top:6px;text-align:center;font-size:13px;line-height:17px;color:#777}" +
+            ".usc-st:empty + .usc-dt{margin-top:10px}" +
             ".usc-sc{height:27px;padding:0 13px;border-radius:14px;border:1px solid #222;background:#0f0f0f;" +
             "color:#4fbf86;font-weight:700;font-size:15px;display:flex;align-items:center;gap:6px}" +
             ".usc-sc:before{content:'';width:13px;height:13px;background:" + ICON_HEART_GREEN + " center/contain no-repeat}" +
@@ -286,11 +289,13 @@ function init() {
                 ref.add.setAttribute("class", "usc-add del")
                 ref.add.setAttribute("title", "Delete from list")
                 ref.st.setText(statusLabel(e.status))
+                ref.dt.setText(startText(ref.m))
                 ref.p0.setText(String(e.progress || 0))
             } else {
                 ref.add.setAttribute("class", "usc-add")
                 ref.add.setAttribute("title", "Add to list")
-                ref.st.setText(startText(ref.m))
+                ref.st.setText("")
+                ref.dt.setText(startText(ref.m))
                 ref.p0.setText("0")
             }
         }
@@ -321,29 +326,30 @@ function init() {
             const entry = entryMap[id]
 
             const els = await Promise.all([
-                mk("div", "usc"),                                   // 0 card
-                mk("img", ""),                                      // 1 poster
-                mk("div", "", main),                                // 2 title under poster
-                mk("div", "", cachedLabel),                         // 3 subtitle under poster
-                mk("div", "usc-pop"),                               // 4 popup
-                mk("div", "usc-ban"),                               // 5 banner box
-                mk("img", ""),                                      // 6 banner img
-                mk("div", "usc-prog"),                              // 7 progress
-                mk("div", "usc-t", main),                           // 8 popup title
-                mk("div", "usc-s", sub),                            // 9 popup subtitle
+                mk("div", "usc"),                                            // 0 card
+                mk("img", ""),                                               // 1 poster
+                mk("div", "", main),                                         // 2 title under poster
+                mk("div", "", cachedLabel),                                  // 3 subtitle under poster
+                mk("div", "usc-pop"),                                        // 4 popup
+                mk("div", "usc-ban"),                                        // 5 banner box
+                mk("img", ""),                                               // 6 banner img
+                mk("div", "usc-prog"),                                       // 7 progress
+                mk("div", "usc-t", main),                                    // 8 popup title
+                mk("div", "usc-s", sub),                                     // 9 popup subtitle
                 mk("div", "usc-d", cachedLabel + " - " + formatText(m.format)), // 10 date line
-                mk("div", "usc-w", "Watch"),                        // 11 watch button
-                mk("div", "usc-b"),                                 // 12 bottom row
-                mk("div", entry ? "usc-add del" : "usc-add"),      // 13 add button
+                mk("div", "usc-w", "Watch"),                                 // 11 watch button
+                mk("div", "usc-b"),                                          // 12 bottom row
+                mk("div", entry ? "usc-add del" : "usc-add"),                // 13 add button
                 mk("div", score >= 8.5 ? "usc-sc hi" : "usc-sc", score ? score.toFixed(1) : ""), // 14 score
                 mk("span", "usc-p0", String(entry ? (entry.progress || 0) : 0)), // 15 progress watched
-                mk("span", "usc-p1", "/" + (m.episodes || "?")),    // 16 progress total
-                mk("div", "usc-st", entry ? statusLabel(entry.status) : startText(m)), // 17 status / start date
+                mk("span", "usc-p1", "/" + (m.episodes || "?")),             // 16 progress total
+                mk("div", "usc-st", entry ? statusLabel(entry.status) : ""), // 17 status
+                mk("div", "usc-dt", startText(m)),                           // 18 start date
             ])
             const card = els[0], poster = els[1], pTitle = els[2], pSub = els[3], pop = els[4]
             const ban = els[5], banImg = els[6], prog = els[7], title = els[8], psub = els[9]
             const date = els[10], watch = els[11], bottom = els[12]
-            const add = els[13], scoreEl = els[14], p0 = els[15], p1 = els[16], st = els[17]
+            const add = els[13], scoreEl = els[14], p0 = els[15], p1 = els[16], st = els[17], dt = els[18]
 
             poster.setAttribute("src", cover)
             poster.setAttribute("alt", main)
@@ -372,6 +378,7 @@ function init() {
             pop.append(date)
             pop.append(watch)
             pop.append(st)
+            pop.append(dt)
             add.setAttribute("title", entry ? "Delete from list" : "Add to list")
             bottom.append(add)
             if (score) bottom.append(scoreEl)
@@ -389,7 +396,7 @@ function init() {
             title.addEventListener("click", open)
             watch.addEventListener("click", open)
 
-            cardRefs[id] = { add: add, st: st, p0: p0, m: m }
+            cardRefs[id] = { add: add, st: st, dt: dt, p0: p0, m: m }
             add.addEventListener("click", () => {
                 onAddClick(m)
             })
@@ -419,13 +426,6 @@ function init() {
         
                 entryMap = readCollection(false)
                 console.log("[US] add after readCollection(false) count=" + Object.keys(entryMap).length + " hasId=" + !!entryMap[id])
-        
-                if (!entryMap[id]) {
-                    console.log("[US] add entry MISSING -> creating synthetic entry id=" + id)
-                    entryMap[id] = { id: 0, status: "PLANNING", progress: 0, repeat: 0, score: 0 }
-                } else {
-                    console.log("[US] add entry from collection id=" + id, entryMap[id])
-                }
         
                 refreshCard(id)
                 console.log("[US] add refreshCard done id=" + id)
@@ -458,7 +458,8 @@ function init() {
                 if (e && Number(e.id) > 0) {
                     step = "deleteEntry(" + e.id + ")"
                     console.log("[US] del step=" + step + " entryId=" + e.id)
-                    $anilist.deleteEntry(Number(e.id))
+                    console.log("[US] Przed delete:", e.id, typeof e.id)
+                    ;($anilist as any).deleteEntry(Number(id), Number(e.id))
                     console.log("[US] del deleteEntry returned ok")
         
                     step = "refresh after delete"
