@@ -15,7 +15,7 @@ function init() {
         const ANCHOR_SELECTORS = ["main", "body"]
         const CARD_W = 250
         const GAP = 16
-        const AUTOPLAY_MS = 5000
+        const DEFAULT_AUTOPLAY_SEC = 5
         const PER_PAGE = 50
         const MAX_PAGES = 3
         const FAIL_COOLDOWN_MS = 5 * 60 * 1000
@@ -66,7 +66,17 @@ function init() {
             const inListBehavior: "normal" | "last" | "hide" =
                 behaviorRaw === "hide" ? "hide" : (behaviorRaw === "last" ? "last" : "normal")
 
+            // Seconds between slides; 0 = no auto-sliding. Seanime does not expose its own value.
+            const parseSec = (key: string): number => {
+                const n = parseFloat(getCfg(key, String(DEFAULT_AUTOPLAY_SEC)))
+                if (isNaN(n)) return DEFAULT_AUTOPLAY_SEC
+                if (n <= 0) return 0
+                return Math.max(1, Math.min(60, n))
+            }
+
             return {
+                autoplayDiscoverSec: parseSec("autoplay-discover"),
+                autoplayHomeSec: parseSec("autoplay-home"),
                 formats: parsedFormats.length > 0 ? parsedFormats : ["MOVIE", "TV", "ONA", "OVA", "SPECIAL"],
                 maxItems,
                 inListBehavior,
@@ -379,6 +389,8 @@ function init() {
             paused: boolean
             sliding: boolean
             count: number
+            intervalMs: number
+            lastAt: number
         }
         let activeRows: { [key: string]: RowState } = {}
         let lastEndSection: any = null
@@ -584,6 +596,7 @@ function init() {
                 else if (dir < 0 && r.curOffset <= 0) next = maxOff
                 next = Math.max(0, Math.min(maxOff, next))
                 r.curOffset = next
+                r.lastAt = Date.now()
                 r.trackEl.setStyle("transform", "translateX(" + -next + "px)")
             } catch (e) {
                 // ignore
@@ -592,14 +605,18 @@ function init() {
             }
         }
 
+        // Ticks every second; each row slides when its own interval has passed.
         ctx.setInterval(() => {
             if (currentPath !== "/discover" && currentPath !== "/") return
+            const now = Date.now()
             const keys = Object.keys(activeRows)
             for (let i = 0; i < keys.length; i++) {
                 const k = keys[i]
-                if (!activeRows[k].paused) slideRow(k, 1)
+                const r = activeRows[k]
+                if (!r || r.paused || r.intervalMs <= 0) continue
+                if (now - r.lastAt >= r.intervalMs) slideRow(k, 1)
             }
-        }, AUTOPLAY_MS)
+        }, 1000)
 
         async function buildAndInsertRow(
             rowKey: string,
@@ -609,6 +626,7 @@ function init() {
             insertAfterHeading: string | null,
             includeStyle: boolean,
             atEnd: boolean,
+            intervalMs: number,
         ) {
             if (items.length === 0) return
 
@@ -648,6 +666,8 @@ function init() {
                 paused: false,
                 sliding: false,
                 count: items.length,
+                intervalMs: intervalMs,
+                lastAt: Date.now(),
             }
             activeRows[rowKey] = state
 
@@ -785,6 +805,7 @@ function init() {
                 if (!wantUpcoming && !wantNewly) return
 
                 entryMap = readCollection(false)
+                const autoplayMs = Math.round((path === "/" ? settings.autoplayHomeSec : settings.autoplayDiscoverSec) * 1000)
                 let styleInjected = false
 
                 if (wantUpcoming) {
@@ -799,6 +820,7 @@ function init() {
                         path === "/discover" ? AFTER_HEADING : null,
                         !styleInjected,
                         path === "/",
+                        autoplayMs,
                     )
                     styleInjected = true
                 }
@@ -815,6 +837,7 @@ function init() {
                         null,
                         !styleInjected,
                         true,
+                        autoplayMs,
                     )
                     styleInjected = true
                 }
