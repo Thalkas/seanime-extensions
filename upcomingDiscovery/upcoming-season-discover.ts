@@ -442,7 +442,8 @@ function init() {
                         // Already not on the list -> just bring the card in sync.
                         console.error("Already not on the list")
                         entryMap = fresh
-                    } else {
+                    }
+                } else {
                     console.error("[upcoming-season] e.id is incorrect: " + e.id)
                 }
                 delete entryMap[id]
