@@ -4,38 +4,83 @@
 /// <reference path="./core.d.ts" />
 
 /**
-- Upcoming Season (Discover)
- *
-- Adds a row "Upcoming season · Winter 2027" with the anime of the NEXT season
-- to the Discover page. Data comes from AniList via $anilist.listAnime.
- *
-- Season convention: Jan-Mar = Winter, Apr-Jun = Spring, Jul-Sep = Summer, Oct-Dec = Fall.
+ * Upcoming Season & Newly Added (Discover & Home)
  */
 function init() {
     $ui.register((ctx) => {
         // ------------------------------------------------------------------
-        // CONFIG
+        // CONFIG & USER SETTINGS
         // ------------------------------------------------------------------
 
-        // Where the row is inserted. The first selector that matches is used.
-        // If the row shows up in the wrong place, inspect the Discover page
-        // (F12) and put the selector of the container with the rows first.
         const ANCHOR_SELECTORS = ["main", "body"]
-
-        // "append"  = at the end of the anchor
-        // "prepend" = at the very top of the anchor
-        const POSITION: string = "append"
-
-        const MAX_ITEMS = 40
         const CARD_W = 250
         const GAP = 16
         const AUTOPLAY_MS = 5000
         const PER_PAGE = 50
-        const MAX_PAGES = 2
-        const FORMATS = ["TV", "TV_SHORT", "MOVIE", "ONA"]
+        const MAX_PAGES = 3
         const FAIL_COOLDOWN_MS = 5 * 60 * 1000
-        const SECTION_ATTR = "data-upcoming-season"
+        const AFTER_HEADING = "Best of Last Season"
+        const HEADING_SEL = "h1,h2,h3,h4,h5,h6"
         const DEBUG = true
+
+        const ALL_FORMATS = ["MOVIE", "TV", "ONA", "TV_SHORT", "OVA", "SPECIAL", "MUSIC"]
+        const FORMAT_ORDER: { [k: string]: number } = {
+            MOVIE: 1,
+            TV: 2,
+            ONA: 3,
+            TV_SHORT: 4,
+            OVA: 5,
+            SPECIAL: 6,
+            MUSIC: 7,
+        }
+
+        function getCfg(key: string, fallback: string): string {
+            try {
+                const fn = (typeof $userConfig !== "undefined" && $userConfig && $userConfig.get)
+                    ? $userConfig.get(key)
+                    : null
+                if (fn !== null && fn !== undefined && String(fn).trim() !== "") {
+                    return String(fn).trim()
+                }
+            } catch (e) {
+                // ignore if userConfig is unavailable
+            }
+            return fallback
+        }
+
+        function getBoolCfg(key: string, fallback: boolean): boolean {
+            const v = getCfg(key, fallback ? "true" : "false").toLowerCase()
+            return v === "true" || v === "1" || v === "yes"
+        }
+
+        function getSettings() {
+            const rawFormats = getCfg("formats", "MOVIE, TV, ONA, OVA, SPECIAL")
+            const parsedFormats = rawFormats
+                .split(",")
+                .map((s) => s.trim().toUpperCase())
+                .filter((s) => ALL_FORMATS.indexOf(s) !== -1)
+
+            const maxItemsRaw = parseInt(getCfg("max-items", "100"), 10)
+            const maxItems = isNaN(maxItemsRaw) ? 100 : Math.max(10, Math.min(150, maxItemsRaw))
+
+            const behaviorRaw = getCfg("in-list-behavior", "normal").toLowerCase()
+            const inListBehavior: "normal" | "last" | "hide" =
+                behaviorRaw === "hide" ? "hide" : (behaviorRaw === "last" ? "last" : "normal")
+
+            return {
+                formats: parsedFormats.length > 0 ? parsedFormats : ["MOVIE", "TV", "ONA", "OVA", "SPECIAL"],
+                maxItems,
+                inListBehavior,
+                upcomingOnDiscover: getBoolCfg("upcoming-discover", true),
+                upcomingOnHome: getBoolCfg("upcoming-home", false),
+                newlyAddedOnDiscover: getBoolCfg("newly-added-discover", false),
+                newlyAddedOnHome: getBoolCfg("newly-added-home", false),
+            }
+        }
+
+        function log(msg: string) {
+            if (DEBUG) console.log("[upcoming-season] " + msg)
+        }
 
         // ------------------------------------------------------------------
         // SEASON LOGIC
@@ -54,132 +99,141 @@ function init() {
             return season.charAt(0) + season.slice(1).toLowerCase()
         }
 
-        function log(msg: string) {
-            if (DEBUG) console.log("[upcoming-season] " + msg)
-        }
-
         // ------------------------------------------------------------------
-        // DATA
+        // DATA FETCHING (with pagination)
         // ------------------------------------------------------------------
 
-        // In-memory cache: lives until Seanime is closed (or the plugin is reloaded).
-        // Leaving and re-entering Discover never calls AniList again.
-        let cachedItems: any[] = []
-        let cachedKey = ""
-        let cachedLabel = ""
-        let lastFailAt = 0
-
-        const QUERY =
-            "query($season:MediaSeason,$year:Int,$page:Int,$perPage:Int){" +
+        const UPCOMING_QUERY =
+            "query($season:MediaSeason,$year:Int,$page:Int,$perPage:Int,$formats:[MediaFormat]){" +
             "Page(page:$page,perPage:$perPage){" +
+            "pageInfo{hasNextPage}" +
             "media(season:$season,seasonYear:$year,type:ANIME,isAdult:false," +
-            "format_in:[TV,TV_SHORT,MOVIE,SPECIAL,OVA,ONA,MUSIC],sort:POPULARITY_DESC){" +
-            "id format episodes averageScore popularity bannerImage " +
+            "format_in:$formats,sort:POPULARITY_DESC){" +
+            "id format episodes averageScore popularity bannerImage season seasonYear " +
             "startDate{year month day} " +
             "title{romaji english userPreferred} coverImage{large extraLarge}" +
             "}}}"
 
-        async function loadItems() {
+        const NEWLY_ADDED_QUERY =
+            "query($page:Int,$perPage:Int,$formats:[MediaFormat]){" +
+            "Page(page:$page,perPage:$perPage){" +
+            "pageInfo{hasNextPage}" +
+            "media(type:ANIME,isAdult:false,format_in:$formats,sort:ID_DESC){" +
+            "id format episodes averageScore popularity bannerImage season seasonYear " +
+            "startDate{year month day} " +
+            "title{romaji english userPreferred} coverImage{large extraLarge}" +
+            "}}}"
+
+        let upcomingCache: any[] = []
+        let upcomingCacheKey = ""
+        let upcomingLabel = ""
+        let upcomingFailAt = 0
+
+        let newlyCache: any[] = []
+        let newlyCacheKey = ""
+        let newlyFailAt = 0
+
+        async function fetchAniList(query: string, variables: any) {
+            const res: any = await ctx.fetch("https://graphql.anilist.co", {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                },
+                body: JSON.stringify({ query, variables }),
+            })
+            return await res.json()
+        }
+
+        async function loadUpcomingItems(settings: ReturnType<typeof getSettings>) {
             const next = getNextSeason(new Date())
-            const key = next.season + next.year
+            const key = next.season + next.year + "|" + settings.formats.join(",") + "|" + settings.maxItems
 
-            // Already loaded for this season -> no request at all.
-            if (cachedItems.length > 0 && cachedKey === key) return
-
-            // A recent request failed -> do not hammer AniList, wait for the cooldown.
-            if (lastFailAt > 0 && Date.now() - lastFailAt < FAIL_COOLDOWN_MS) {
-                log("skipping request, cooling down after a failure")
-                return
-            }
+            if (upcomingCache.length > 0 && upcomingCacheKey === key) return
+            if (upcomingFailAt > 0 && Date.now() - upcomingFailAt < FAIL_COOLDOWN_MS) return
 
             try {
-                // One single request, directly to AniList (no queue of Seanime's own limiter).
-                const res: any = await ctx.fetch("https://graphql.anilist.co", {
-                    method: "POST",
-                    headers: {
-                        "Content-Type": "application/json",
-                        "Accept": "application/json",
-                    },
-                    body: JSON.stringify({
-                        query: QUERY,
-                        variables: { season: next.season, year: next.year, page: 1, perPage: PER_PAGE },
-                    }),
-                })
-                const json: any = await res.json()
-                const media: any[] =
-                    json && json.data && json.data.Page && json.data.Page.media ? json.data.Page.media : []
+                let all: any[] = []
+                for (let page = 1; page <= MAX_PAGES && all.length < settings.maxItems; page++) {
+                    const json: any = await fetchAniList(UPCOMING_QUERY, {
+                        season: next.season,
+                        year: next.year,
+                        page,
+                        perPage: PER_PAGE,
+                        formats: settings.formats,
+                    })
+                    const p = json && json.data && json.data.Page ? json.data.Page : null
+                    const media: any[] = p && p.media ? p.media : []
+                    if (media.length === 0) break
+                    all = all.concat(media)
+                    if (!p.pageInfo || !p.pageInfo.hasNextPage) break
+                }
 
-                if (media.length === 0) {
-                    lastFailAt = Date.now()
-                    log("empty/failed response: " + JSON.stringify(json && json.errors ? json.errors : json).slice(0, 300))
+                if (all.length === 0) {
+                    upcomingFailAt = Date.now()
+                    log("upcoming: empty response")
                     return
                 }
 
-                const FORMAT_ORDER: { [k: string]: number } = {
-                    MOVIE: 1,
-                    TV: 2,
-                    ONA: 3,
-                    TV_SHORT: 4,
-                    OVA: 5,
-                    SPECIAL: 6,
-                    MUSIC: 7,
-                }
-
-                media.sort((a: any, b: any) => {
+                all.sort((a: any, b: any) => {
                     const fa = FORMAT_ORDER[a.format] || 99
                     const fb = FORMAT_ORDER[b.format] || 99
                     if (fa !== fb) return fa - fb
                     return (b.popularity || 0) - (a.popularity || 0)
                 })
 
-                cachedItems = media.slice(0, MAX_ITEMS)
-                cachedKey = key
-                cachedLabel = seasonLabel(next.season) + " " + next.year
-                lastFailAt = 0
-                log("loaded " + cachedItems.length + " items for " + cachedLabel + " (cached until app closes)")
+                upcomingCache = all.slice(0, settings.maxItems)
+                upcomingCacheKey = key
+                upcomingLabel = seasonLabel(next.season) + " " + next.year
+                upcomingFailAt = 0
+                log("loaded " + upcomingCache.length + " upcoming items for " + upcomingLabel)
             } catch (e) {
-                lastFailAt = Date.now()
-                console.error("[upcoming-season] request failed: " + e)
+                upcomingFailAt = Date.now()
+                console.error("[upcoming-season] upcoming request failed: " + e)
             }
         }
 
-        // ------------------------------------------------------------------
-        // DOM
-        // ------------------------------------------------------------------
+        async function loadNewlyAddedItems(settings: ReturnType<typeof getSettings>) {
+            const key = settings.formats.join(",") + "|" + settings.maxItems
 
-        let currentPath = ""
-        let injecting = false
-        let sectionEl: any = null
+            if (newlyCache.length > 0 && newlyCacheKey === key) return
+            if (newlyFailAt > 0 && Date.now() - newlyFailAt < FAIL_COOLDOWN_MS) return
 
-        function removeSection() {
-            if (sectionEl) {
-                try {
-                    sectionEl.remove()
-                } catch (e) {
-                    // element may already be gone
+            try {
+                let all: any[] = []
+                for (let page = 1; page <= MAX_PAGES && all.length < settings.maxItems; page++) {
+                    const json: any = await fetchAniList(NEWLY_ADDED_QUERY, {
+                        page,
+                        perPage: PER_PAGE,
+                        formats: settings.formats,
+                    })
+                    const p = json && json.data && json.data.Page ? json.data.Page : null
+                    const media: any[] = p && p.media ? p.media : []
+                    if (media.length === 0) break
+                    all = all.concat(media)
+                    if (!p.pageInfo || !p.pageInfo.hasNextPage) break
                 }
-                sectionEl = null
+
+                if (all.length === 0) {
+                    newlyFailAt = Date.now()
+                    log("newly-added: empty response")
+                    return
+                }
+
+                newlyCache = all.slice(0, settings.maxItems)
+                newlyCacheKey = key
+                newlyFailAt = 0
+                log("loaded " + newlyCache.length + " newly added items")
+            } catch (e) {
+                newlyFailAt = Date.now()
+                console.error("[upcoming-season] newly added request failed: " + e)
             }
-            wrapEl = null
-            trackEl = null
-            curOffset = 0
         }
 
-        function pickTitle(m: any): string {
-            const t = m.title || {}
-            return t.userPreferred || t.english || t.romaji || "Unknown"
-        }
+        // ------------------------------------------------------------------
+        // ICONS & CSS
+        // ------------------------------------------------------------------
 
-        function pickCover(m: any): string {
-            const c = m.coverImage || {}
-            return c.large || c.extraLarge || c.medium || ""
-        }
-
-        const AFTER_HEADING = "Best of Last Season"
-        const HEADING_SEL = "h1,h2,h3,h4,h5,h6"
-
-
-        // ---- icons (inline SVG as CSS background, so no extra DOM elements are needed) ----
         function svgUrl(svg: string): string {
             return 'url("data:image/svg+xml,' + encodeURIComponent(svg) + '")'
         }
@@ -255,7 +309,28 @@ function init() {
             ".usc-wrap:hover .usc-nav{opacity:1}" +
             ".usc-prev{left:8px}.usc-next{right:8px}"
 
+        // ------------------------------------------------------------------
+        // HELPERS & STATE
+        // ------------------------------------------------------------------
+
         const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+        const STATUS_LABELS: { [k: string]: string } = {
+            CURRENT: "Currently watching",
+            PLANNING: "Planning",
+            COMPLETED: "Completed",
+            PAUSED: "Paused",
+            DROPPED: "Dropped",
+            REPEATING: "Rewatching",
+        }
+
+        function pickTitle(m: any): string {
+            const t = m.title || {}
+            return t.userPreferred || t.english || t.romaji || "Unknown"
+        }
+
+        function formatText(f: string): string {
+            return f === "TV_SHORT" ? "TV SHORT" : f || ""
+        }
 
         function startText(m: any): string {
             const d = m.startDate || {}
@@ -266,21 +341,59 @@ function init() {
             return "Starts " + t + d.year
         }
 
-        const STATUS_LABELS: { [k: string]: string } = {
-            CURRENT: "Currently watching",
-            PLANNING: "Planning",
-            COMPLETED: "Completed",
-            PAUSED: "Paused",
-            DROPPED: "Dropped",
-            REPEATING: "Rewatching",
+        function mediaSeasonLabel(m: any, fallback: string): string {
+            if (m.season && m.seasonYear) return seasonLabel(m.season) + " " + m.seasonYear
+            if (m.startDate && m.startDate.year) return String(m.startDate.year)
+            return fallback
         }
+
         function statusLabel(st: string): string {
             return STATUS_LABELS[st] || st || ""
         }
 
-        // ---- user's AniList list (read from Seanime's cache, no extra request) ----
+        function applyListBehavior(items: any[], behavior: "normal" | "last" | "hide"): any[] {
+            if (behavior === "hide") return items.filter((m) => !entryMap[m.id])
+            if (behavior === "last") {
+                return items.filter((m) => !entryMap[m.id]).concat(items.filter((m) => !!entryMap[m.id]))
+            }
+            return items
+        }
+
+        function mk(tag: string, cls: string, text?: string): Promise<any> {
+            return ctx.dom.createElement(tag).then((el: any) => {
+                if (cls) el.setAttribute("class", cls)
+                if (text) el.setText(text)
+                return el
+            })
+        }
+
+        let currentPath = ""
+        let injecting = false
         let entryMap: { [id: number]: any } = {}
-        let cardRefs: { [id: number]: any } = {}
+        let cardRefs: { [id: number]: any[] } = {}
+
+        interface RowState {
+            sectionEl: any
+            wrapEl: any
+            trackEl: any
+            curOffset: number
+            paused: boolean
+            sliding: boolean
+            count: number
+        }
+        let activeRows: { [key: string]: RowState } = {}
+
+        function removeAllRows() {
+            const keys = Object.keys(activeRows)
+            for (let i = 0; i < keys.length; i++) {
+                const r = activeRows[keys[i]]
+                if (r && r.sectionEl) {
+                    try { r.sectionEl.remove() } catch (e) {}
+                }
+            }
+            activeRows = {}
+            cardRefs = {}
+        }
 
         function readCollection(bypass: boolean): { [id: number]: any } {
             const map: { [id: number]: any } = {}
@@ -302,39 +415,73 @@ function init() {
         }
 
         function refreshCard(id: number) {
-            const ref = cardRefs[id]
-            if (!ref) return
+            const refs = cardRefs[id]
+            if (!refs || refs.length === 0) return
             const e = entryMap[id]
-            if (e) {
-                ref.add.setAttribute("class", "usc-add del")
-                ref.add.setAttribute("title", "Delete from list")
-                ref.st.setText(statusLabel(e.status))
-                ref.dt.setText(startText(ref.m))
-                ref.p0.setText(String(e.progress || 0))
-            } else {
-                ref.add.setAttribute("class", "usc-add")
-                ref.add.setAttribute("title", "Add to list")
-                ref.st.setText("")
-                ref.dt.setText(startText(ref.m))
-                ref.p0.setText("0")
+            for (let i = 0; i < refs.length; i++) {
+                const ref = refs[i]
+                if (e) {
+                    ref.add.setAttribute("class", "usc-add del")
+                    ref.add.setAttribute("title", "Delete from list")
+                    ref.st.setText(statusLabel(e.status))
+                    ref.dt.setText(startText(ref.m))
+                    ref.p0.setText(String(e.progress || 0))
+                } else {
+                    ref.add.setAttribute("class", "usc-add")
+                    ref.add.setAttribute("title", "Add to list")
+                    ref.st.setText("")
+                    ref.dt.setText(startText(ref.m))
+                    ref.p0.setText("0")
+                }
             }
         }
 
-        function formatText(f: string): string {
-            return f === "TV_SHORT" ? "TV SHORT" : f || ""
+        // ---- list actions ----
+        function onAddClick(m: any) {
+            const id = m.id
+            if (entryMap[id]) {
+                deleteFromList(m)
+                return
+            }
+            try {
+                $anilist.addMediaToCollection([id])
+                $anilist.refreshAnimeCollection()
+                entryMap = readCollection(false)
+                refreshCard(id)
+                ctx.toast.info("Added to Planning: " + pickTitle(m))
+            } catch (e) {
+                console.error("[upcoming-season] add failed id=" + id, e)
+                ctx.toast.error("Could not add to your list")
+            }
         }
 
-        // Creates an element with a class and (optionally) text. Returned as a promise so that
-        // all elements of a card can be created in parallel (one network round trip, not 15).
-        function mk(tag: string, cls: string, text?: string): Promise<any> {
-            return ctx.dom.createElement(tag).then((el: any) => {
-                if (cls) el.setAttribute("class", cls)
-                if (text) el.setText(text)
-                return el
-            })
+        function deleteFromList(m: any) {
+            const id = m.id
+            try {
+                $anilist.refreshAnimeCollection()
+                const fresh = readCollection(true)
+                const e: any = fresh[id]
+                if (e && Number(e.id) > 0) {
+                    ;($anilist as any).deleteEntry(Number(id), Number(e.id))
+                    $anilist.refreshAnimeCollection()
+                    entryMap = readCollection(false)
+                } else {
+                    entryMap = fresh
+                }
+                delete entryMap[id]
+                refreshCard(id)
+                ctx.toast.info("Removed from your list: " + pickTitle(m))
+            } catch (err) {
+                console.error("[upcoming-season] delete failed id=" + id, err)
+                ctx.toast.error("Could not remove from list")
+            }
         }
 
-        async function buildCard(m: any) {
+        // ------------------------------------------------------------------
+        // CARD & ROW BUILDERS
+        // ------------------------------------------------------------------
+
+        async function buildCard(m: any, fallbackLabel: string) {
             const id = m.id
             const main = pickTitle(m)
             const t = m.title || {}
@@ -344,27 +491,28 @@ function init() {
             const open = () => ctx.screen.navigateTo("/entry", { id: String(id) })
             const score = m.averageScore ? m.averageScore / 10 : 0
             const entry = entryMap[id]
+            const sLabel = mediaSeasonLabel(m, fallbackLabel)
 
             const els = await Promise.all([
-                mk("div", "usc"),                                            // 0 card
-                mk("img", ""),                                               // 1 poster
-                mk("div", "", main),                                         // 2 title under poster
-                mk("div", "", cachedLabel),                                  // 3 subtitle under poster
-                mk("div", "usc-pop"),                                        // 4 popup
-                mk("div", "usc-ban"),                                        // 5 banner box
-                mk("img", ""),                                               // 6 banner img
-                mk("div", "usc-prog"),                                       // 7 progress
-                mk("div", "usc-t", main),                                    // 8 popup title
-                mk("div", "usc-s", sub),                                     // 9 popup subtitle
-                mk("div", "usc-d", cachedLabel + " - " + formatText(m.format)), // 10 date line
-                mk("div", "usc-w", "Watch"),                                 // 11 watch button
-                mk("div", "usc-b"),                                          // 12 bottom row
-                mk("div", entry ? "usc-add del" : "usc-add"),                // 13 add button
-                mk("div", score >= 8.5 ? "usc-sc hi" : "usc-sc", score ? score.toFixed(1) : ""), // 14 score
-                mk("span", "usc-p0", String(entry ? (entry.progress || 0) : 0)), // 15 progress watched
-                mk("span", "usc-p1", "/" + (m.episodes || "?")),             // 16 progress total
-                mk("div", "usc-st", entry ? statusLabel(entry.status) : ""), // 17 status
-                mk("div", "usc-dt", startText(m)),                           // 18 start date
+                mk("div", "usc"),
+                mk("img", ""),
+                mk("div", "", main),
+                mk("div", "", sLabel),
+                mk("div", "usc-pop"),
+                mk("div", "usc-ban"),
+                mk("img", ""),
+                mk("div", "usc-prog"),
+                mk("div", "usc-t", main),
+                mk("div", "usc-s", sub),
+                mk("div", "usc-d", sLabel + " - " + formatText(m.format)),
+                mk("div", "usc-w", "Watch"),
+                mk("div", "usc-b"),
+                mk("div", entry ? "usc-add del" : "usc-add"),
+                mk("div", score >= 8.5 ? "usc-sc hi" : "usc-sc", score ? score.toFixed(1) : ""),
+                mk("span", "usc-p0", String(entry ? (entry.progress || 0) : 0)),
+                mk("span", "usc-p1", "/" + (m.episodes || "?")),
+                mk("div", "usc-st", entry ? statusLabel(entry.status) : ""),
+                mk("div", "usc-dt", startText(m)),
             ])
             const card = els[0], poster = els[1], pTitle = els[2], pSub = els[3], pop = els[4]
             const ban = els[5], banImg = els[6], prog = els[7], title = els[8], psub = els[9]
@@ -409,156 +557,149 @@ function init() {
             card.append(pSub)
             card.append(pop)
 
-            // Navigation only on separate elements (no click bubbling onto the "+" button)
             poster.addEventListener("click", open)
             pTitle.addEventListener("click", open)
             ban.addEventListener("click", open)
             title.addEventListener("click", open)
             watch.addEventListener("click", open)
 
-            cardRefs[id] = { add: add, st: st, dt: dt, p0: p0, m: m }
-            add.addEventListener("click", () => {
-                onAddClick(m)
-            })
+            if (!cardRefs[id]) cardRefs[id] = []
+            cardRefs[id].push({ add, st, dt, p0, m })
+            add.addEventListener("click", () => onAddClick(m))
 
             return card
         }
 
-        // ---- list actions: + adds to Planning, trash removes from the list ----
-        function onAddClick(m: any) {
-            const id = m.id
-            console.log("[US] add start id=" + id, { title: pickTitle(m), inMap: !!entryMap[id], mapSize: Object.keys(entryMap).length })
-        
-            if (entryMap[id]) {
-                console.log("[US] add -> already in map, going to delete id=" + id)
-                deleteFromList(m)
-                return
-            }
-        
+        async function slideRow(rowKey: string, dir: number) {
+            const r = activeRows[rowKey]
+            if (!r || !r.wrapEl || !r.trackEl || r.sliding) return
+            r.sliding = true
             try {
-                console.log("[US] add calling addMediaToCollection id=" + id)
-                $anilist.addMediaToCollection([id])
-                console.log("[US] add addMediaToCollection returned ok")
-        
-                console.log("[US] add calling refreshAnimeCollection id=" + id)
-                $anilist.refreshAnimeCollection()
-                console.log("[US] add refreshAnimeCollection returned ok")
-        
-                entryMap = readCollection(false)
-                console.log("[US] add after readCollection(false) count=" + Object.keys(entryMap).length + " hasId=" + !!entryMap[id])
-        
-                refreshCard(id)
-                console.log("[US] add refreshCard done id=" + id)
-                ctx.toast.info("Added to Planning: " + pickTitle(m))
-                console.log("[US] add SUCCESS id=" + id)
-            } catch (e) {
-                console.error("[US] add FAILED id=" + id, e)
-                console.log("[US] add error string=" + String(e))
-                console.log("[US] add error stack=" + (e as any)?.stack)
-                ctx.toast.error("Could not add to your list")
-            }
-        }
-        
-        function deleteFromList(m: any) {
-            const id = m.id
-            const t0 = Date.now()
-            let step = "start"
-            console.log("[US] del start id=" + id, { mapEntry: entryMap[id], mapSize: Object.keys(entryMap).length })
-        
-            try {
-                step = "fetch fresh collection"
-                console.log("[US] del step=" + step + " id=" + id)
-                $anilist.refreshAnimeCollection()
-                const fresh = readCollection(true)
-                console.log("[US] del fresh count=" + Object.keys(fresh).length + " hasId=" + !!fresh[id])
-        
-                const e: any = fresh[id]
-                console.log("[US] del fresh entry id=" + id + " =>", e)
-        
-                if (e && Number(e.id) > 0) {
-                    step = "deleteEntry(" + e.id + ")"
-                    console.log("[US] del step=" + step + " entryId=" + e.id)
-                    console.log("[US] Przed delete:", e.id, typeof e.id)
-                    ;($anilist as any).deleteEntry(Number(id), Number(e.id))
-                    console.log("[US] del deleteEntry returned ok")
-        
-                    step = "refresh after delete"
-                    console.log("[US] del step=" + step)
-                    $anilist.refreshAnimeCollection()
-                    entryMap = readCollection(false)
-                    console.log("[US] del after delete refresh count=" + Object.keys(entryMap).length + " stillThere=" + !!entryMap[id])
-                } else {
-                    console.log("[US] del no usable entry id id=" + id + " e=" + JSON.stringify(e))
-                    entryMap = fresh
-                }
-        
-                delete entryMap[id]
-                step = "update card"
-                console.log("[US] del step=" + step + " id=" + id)
-                refreshCard(id)
-                console.log("[US] del DONE id=" + id + " in " + (Date.now() - t0) + "ms")
-                ctx.toast.info("Removed from your list: " + pickTitle(m))
-            } catch (err) {
-                console.error("[US] del FAILED at step='" + step + "' id=" + id, err)
-                console.log("[US] del error string=" + String(err))
-                console.log("[US] del error stack=" + (err as any)?.stack)
-                console.log("[US] del state at failure id=" + id, { step, mapEntry: entryMap[id] })
-                ctx.toast.error("Could not remove (" + step + ")")
-            }
-        }
-
-        // ---- carousel (auto slide like the native rows) ----
-        let wrapEl: any = null
-        let trackEl: any = null
-        let curOffset = 0
-        let paused = false
-        let sliding = false
-
-        async function slide(dir: number) {
-            if (!wrapEl || !trackEl || sliding) return
-            sliding = true
-            try {
-                const w = parseFloat(String(await wrapEl.getComputedStyle("width"))) || 0
-                const total = cachedItems.length * (CARD_W + GAP) - GAP
+                const w = parseFloat(String(await r.wrapEl.getComputedStyle("width"))) || 0
+                const total = r.count * (CARD_W + GAP) - GAP
                 const maxOff = Math.max(0, total - w)
-                let next = curOffset + dir * (CARD_W + GAP)
-                if (dir > 0 && curOffset >= maxOff - 1) next = 0
-                else if (dir < 0 && curOffset <= 0) next = maxOff
+                let next = r.curOffset + dir * (CARD_W + GAP)
+                if (dir > 0 && r.curOffset >= maxOff - 1) next = 0
+                else if (dir < 0 && r.curOffset <= 0) next = maxOff
                 next = Math.max(0, Math.min(maxOff, next))
-                curOffset = next
-                trackEl.setStyle("transform", "translateX(" + -next + "px)")
+                r.curOffset = next
+                r.trackEl.setStyle("transform", "translateX(" + -next + "px)")
             } catch (e) {
-                // element vanished, ignore
+                // ignore
             } finally {
-                sliding = false
+                r.sliding = false
             }
         }
 
         ctx.setInterval(() => {
-            if (!sectionEl || currentPath !== "/discover" || paused) return
-            slide(1)
+            if (currentPath !== "/discover" && currentPath !== "/") return
+            const keys = Object.keys(activeRows)
+            for (let i = 0; i < keys.length; i++) {
+                const k = keys[i]
+                if (!activeRows[k].paused) slideRow(k, 1)
+            }
         }, AUTOPLAY_MS)
 
-        // Finds the whole "Best of Last Season" block so our row can go right after it.
-        async function findSectionToInsertAfter(): Promise<any> {
+        async function buildAndInsertRow(
+            rowKey: string,
+            headingText: string,
+            items: any[],
+            fallbackLabel: string,
+            insertAfterHeading: string | null,
+            includeStyle: boolean,
+        ) {
+            if (items.length === 0) return
+
+            const attr = "data-usc-row"
+            const section = await ctx.dom.createElement("div")
+            section.setAttribute(attr, rowKey)
+            section.setAttribute("style", "padding:24px 0 8px 0;")
+
+            const heading = await ctx.dom.createElement("h2")
+            heading.setText(headingText)
+            heading.setAttribute(
+                "style",
+                "font-size:28px;font-weight:700;line-height:1.2;margin:0 0 28px 0;color:#e5e5e5;",
+            )
+
+            const parts = await Promise.all([
+                mk("div", "usc-wrap"),
+                mk("div", "usc-track"),
+                mk("div", "usc-nav usc-prev", "\u2039"),
+                mk("div", "usc-nav usc-next", "\u203A"),
+            ])
+            const wrap = parts[0], track = parts[1], prev = parts[2], nextBtn = parts[3]
+
+            const cards = await Promise.all(items.map((m: any) => buildCard(m, fallbackLabel)))
+            for (let i = 0; i < cards.length; i++) {
+                track.append(cards[i])
+            }
+            wrap.append(track)
+            wrap.append(prev)
+            wrap.append(nextBtn)
+
+            const state: RowState = {
+                sectionEl: section,
+                wrapEl: wrap,
+                trackEl: track,
+                curOffset: 0,
+                paused: false,
+                sliding: false,
+                count: items.length,
+            }
+            activeRows[rowKey] = state
+
+            wrap.addEventListener("mouseenter", () => { state.paused = true })
+            wrap.addEventListener("mouseleave", () => { state.paused = false })
+            prev.addEventListener("click", () => { slideRow(rowKey, -1) })
+            nextBtn.addEventListener("click", () => { slideRow(rowKey, 1) })
+
+            if (includeStyle) {
+                const styleEl = await ctx.dom.createElement("style")
+                styleEl.setText(CSS)
+                section.append(styleEl)
+            }
+            section.append(heading)
+            section.append(wrap)
+
+            if (insertAfterHeading) {
+                const target = await findSectionToInsertAfter(insertAfterHeading)
+                if (target) {
+                    target.after(section)
+                    log("inserted '" + rowKey + "' after '" + insertAfterHeading + "'")
+                    return
+                }
+            }
+
+            let anchor: any = null
+            for (let i = 0; i < ANCHOR_SELECTORS.length; i++) {
+                anchor = await ctx.dom.queryOne(ANCHOR_SELECTORS[i])
+                if (anchor) break
+            }
+            if (anchor) {
+                anchor.append(section)
+                log("appended '" + rowKey + "' at end of page")
+            } else {
+                section.remove()
+                delete activeRows[rowKey]
+            }
+        }
+
+        async function findSectionToInsertAfter(targetHeading: string): Promise<any> {
             const heads = await ctx.dom.query(HEADING_SEL)
             const texts: string[] = []
             for (let i = 0; i < heads.length; i++) {
                 texts.push(((await heads[i].getText()) || "").trim())
             }
-            log("headings: " + texts.join(" | "))
-
             let idx = -1
             for (let i = 0; i < texts.length; i++) {
-                if (texts[i] === AFTER_HEADING) {
+                if (texts[i] === targetHeading) {
                     idx = i
                     break
                 }
             }
             if (idx === -1) return null
 
-            // Climb until the parent also contains the NEXT heading -> the child we came from
-            // is the complete "Best of Last Season" block.
             const nextText = idx + 1 < texts.length ? texts[idx + 1] : ""
             let cur = heads[idx]
             for (let level = 0; level < 12; level++) {
@@ -568,10 +709,7 @@ function init() {
                     const ph = await parent.query(HEADING_SEL)
                     for (let j = 0; j < ph.length; j++) {
                         const t = ((await ph[j].getText()) || "").trim()
-                        if (t === nextText) {
-                            log("found block after climbing " + (level + 1) + " level(s)")
-                            return cur
-                        }
+                        if (t === nextText) return cur
                     }
                 }
                 cur = parent
@@ -579,88 +717,59 @@ function init() {
             return null
         }
 
+        // ------------------------------------------------------------------
+        // INJECTION & NAVIGATION
+        // ------------------------------------------------------------------
+
         async function inject() {
             if (injecting) return
             injecting = true
             try {
-                removeSection()
+                removeAllRows()
+                const path = currentPath
+                const settings = getSettings()
+
+                const wantUpcoming =
+                    (path === "/discover" && settings.upcomingOnDiscover) ||
+                    (path === "/" && settings.upcomingOnHome)
+                const wantNewly =
+                    (path === "/discover" && settings.newlyAddedOnDiscover) ||
+                    (path === "/" && settings.newlyAddedOnHome)
+
+                if (!wantUpcoming && !wantNewly) return
+
                 entryMap = readCollection(false)
-                cardRefs = {}
-                await loadItems()
-                if (cachedItems.length === 0) {
-                    log("no items, nothing to inject")
-                    return
+                let styleInjected = false
+
+                if (wantUpcoming) {
+                    await loadUpcomingItems(settings)
+                    if (currentPath !== path) return
+                    const filtered = applyListBehavior(upcomingCache, settings.inListBehavior)
+                    await buildAndInsertRow(
+                        "upcoming",
+                        "Upcoming Season" + (upcomingLabel ? " · " + upcomingLabel : ""),
+                        filtered,
+                        upcomingLabel,
+                        path === "/discover" ? AFTER_HEADING : null,
+                        !styleInjected,
+                    )
+                    styleInjected = true
                 }
 
-                const section = await ctx.dom.createElement("div")
-                section.setAttribute(SECTION_ATTR, "1")
-                section.setAttribute("style", "padding:24px 0 8px 0;")
-
-                const heading = await ctx.dom.createElement("h2")
-                heading.setText("Upcoming Season")
-                heading.setAttribute(
-                    "style",
-                    "font-size:28px;font-weight:700;line-height:1.2;margin:0 0 28px 0;color:#e5e5e5;",
-                )
-
-                const parts = await Promise.all([
-                    mk("div", "usc-wrap"),
-                    mk("div", "usc-track"),
-                    mk("div", "usc-nav usc-prev", "\u2039"),
-                    mk("div", "usc-nav usc-next", "\u203A"),
-                ])
-                const wrap = parts[0], track = parts[1], prev = parts[2], nextBtn = parts[3]
-
-                const cards = await Promise.all(cachedItems.map((m: any) => buildCard(m)))
-                for (let i = 0; i < cards.length; i++) {
-                    track.append(cards[i])
+                if (wantNewly) {
+                    await loadNewlyAddedItems(settings)
+                    if (currentPath !== path) return
+                    const filtered = applyListBehavior(newlyCache, settings.inListBehavior)
+                    await buildAndInsertRow(
+                        "newly-added",
+                        "Newly Added",
+                        filtered,
+                        "AniList",
+                        null,
+                        !styleInjected,
+                    )
+                    styleInjected = true
                 }
-                wrap.append(track)
-                wrap.append(prev)
-                wrap.append(nextBtn)
-
-                wrap.addEventListener("mouseenter", () => { paused = true })
-                wrap.addEventListener("mouseleave", () => { paused = false })
-                prev.addEventListener("click", () => { slide(-1) })
-                nextBtn.addEventListener("click", () => { slide(1) })
-
-                const styleEl = await ctx.dom.createElement("style")
-                styleEl.setText(CSS)
-                section.append(styleEl)
-                section.append(heading)
-                section.append(wrap)
-
-                wrapEl = wrap
-                trackEl = track
-                curOffset = 0
-                paused = false
-
-                // The user may have left Discover while we were building the row.
-                if (currentPath !== "/discover") {
-                    section.remove()
-                    return
-                }
-
-                const target = await findSectionToInsertAfter()
-                if (target) {
-                    target.after(section)
-                    log("inserted after '" + AFTER_HEADING + "'")
-                } else {
-                    // Fallback: end of the page
-                    let anchor: any = null
-                    for (let i = 0; i < ANCHOR_SELECTORS.length; i++) {
-                        anchor = await ctx.dom.queryOne(ANCHOR_SELECTORS[i])
-                        if (anchor) break
-                    }
-                    if (!anchor) {
-                        log("no anchor found")
-                        return
-                    }
-                    anchor.append(section)
-                    log("'" + AFTER_HEADING + "' not found, appended at the end")
-                }
-
-                sectionEl = section
             } catch (e) {
                 console.error("[upcoming-season] inject failed: " + e)
             } finally {
@@ -668,36 +777,28 @@ function init() {
             }
         }
 
-        // If the page re-rendered and dropped our row, put it back (once).
         async function verifyInjected() {
-            if (currentPath !== "/discover" || injecting) return
-            const existing = await ctx.dom.queryOne("[" + SECTION_ATTR + "]")
+            if ((currentPath !== "/discover" && currentPath !== "/") || injecting) return
+            const existing = await ctx.dom.queryOne("[data-usc-row]")
             if (!existing) {
-                log("row missing after render, re-injecting")
+                log("rows missing after render, re-injecting")
                 await inject()
             }
         }
-
-        // ------------------------------------------------------------------
-        // NAVIGATION
-        // ------------------------------------------------------------------
 
         ctx.screen.onNavigate((e) => {
             currentPath = e.pathname
             log("navigate: " + e.pathname)
 
-            if (e.pathname === "/discover") {
-                // Give the page a moment to render before touching it.
+            if (e.pathname === "/discover" || e.pathname === "/") {
                 ctx.setTimeout(() => {
-                    if (currentPath === "/discover") {
+                    if (currentPath === e.pathname) {
                         inject()
-                        ctx.setTimeout(() => {
-                            verifyInjected()
-                        }, 2000)
+                        ctx.setTimeout(() => verifyInjected(), 2000)
                     }
                 }, 600)
             } else {
-                removeSection()
+                removeAllRows()
             }
         })
 
