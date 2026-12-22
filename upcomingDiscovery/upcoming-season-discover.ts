@@ -400,58 +400,88 @@ function init() {
         // ---- list actions: + adds to Planning, trash removes from the list ----
         function onAddClick(m: any) {
             const id = m.id
+            console.log("[US] add start id=" + id, { title: pickTitle(m), inMap: !!entryMap[id], mapSize: Object.keys(entryMap).length })
+        
             if (entryMap[id]) {
+                console.log("[US] add -> already in map, going to delete id=" + id)
                 deleteFromList(m)
                 return
             }
+        
             try {
+                console.log("[US] add calling addMediaToCollection id=" + id)
                 $anilist.addMediaToCollection([id])
+                console.log("[US] add addMediaToCollection returned ok")
+        
+                console.log("[US] add calling refreshAnimeCollection id=" + id)
                 $anilist.refreshAnimeCollection()
+                console.log("[US] add refreshAnimeCollection returned ok")
+        
                 entryMap = readCollection(false)
+                console.log("[US] add after readCollection(false) count=" + Object.keys(entryMap).length + " hasId=" + !!entryMap[id])
+        
                 if (!entryMap[id]) {
+                    console.log("[US] add entry MISSING -> creating synthetic entry id=" + id)
                     entryMap[id] = { id: 0, status: "PLANNING", progress: 0, repeat: 0, score: 0 }
+                } else {
+                    console.log("[US] add entry from collection id=" + id, entryMap[id])
                 }
+        
                 refreshCard(id)
+                console.log("[US] add refreshCard done id=" + id)
                 ctx.toast.info("Added to Planning: " + pickTitle(m))
+                console.log("[US] add SUCCESS id=" + id)
             } catch (e) {
-                console.error("[upcoming-season] add failed: " + e)
+                console.error("[US] add FAILED id=" + id, e)
+                console.log("[US] add error string=" + String(e))
+                console.log("[US] add error stack=" + (e as any)?.stack)
                 ctx.toast.error("Could not add to your list")
             }
         }
-
+        
         function deleteFromList(m: any) {
             const id = m.id
+            const t0 = Date.now()
             let step = "start"
+            console.log("[US] del start id=" + id, { mapEntry: entryMap[id], mapSize: Object.keys(entryMap).length })
+        
             try {
-                // Seanime's cached collection can be stale right after adding (its entry id is then
-                // rejected by AniList), so for deleting we ask AniList for the CURRENT entry.
                 step = "fetch fresh collection"
+                console.log("[US] del step=" + step + " id=" + id)
                 $anilist.refreshAnimeCollection()
                 const fresh = readCollection(true)
+                console.log("[US] del fresh count=" + Object.keys(fresh).length + " hasId=" + !!fresh[id])
+        
                 const e: any = fresh[id]
-                log("delete: fresh entry for " + id + " = " + (e ? JSON.stringify({ id: e.id, status: e.status }) : "not found"))
-
-                if (e.id > 0) {
-                    if (e) {
-                        step = "deleteEntry(" + e.id + ")"
-                        $anilist.deleteEntry(Number(e.id))
-                        step = "refresh after delete"
-                        $anilist.refreshAnimeCollection()
-                        entryMap = readCollection(false)
-                    } else {
-                        // Already not on the list -> just bring the card in sync.
-                        console.error("Already not on the list")
-                        entryMap = fresh
-                    }
+                console.log("[US] del fresh entry id=" + id + " =>", e)
+        
+                if (e && Number(e.id) > 0) {
+                    step = "deleteEntry(" + e.id + ")"
+                    console.log("[US] del step=" + step + " entryId=" + e.id)
+                    $anilist.deleteEntry(Number(e.id))
+                    console.log("[US] del deleteEntry returned ok")
+        
+                    step = "refresh after delete"
+                    console.log("[US] del step=" + step)
+                    $anilist.refreshAnimeCollection()
+                    entryMap = readCollection(false)
+                    console.log("[US] del after delete refresh count=" + Object.keys(entryMap).length + " stillThere=" + !!entryMap[id])
                 } else {
-                    console.error("[upcoming-season] e.id is incorrect: " + e.id)
+                    console.log("[US] del no usable entry id id=" + id + " e=" + JSON.stringify(e))
+                    entryMap = fresh
                 }
+        
                 delete entryMap[id]
                 step = "update card"
+                console.log("[US] del step=" + step + " id=" + id)
                 refreshCard(id)
+                console.log("[US] del DONE id=" + id + " in " + (Date.now() - t0) + "ms")
                 ctx.toast.info("Removed from your list: " + pickTitle(m))
             } catch (err) {
-                console.error("[upcoming-season] delete failed at '" + step + "': " + err)
+                console.error("[US] del FAILED at step='" + step + "' id=" + id, err)
+                console.log("[US] del error string=" + String(err))
+                console.log("[US] del error stack=" + (err as any)?.stack)
+                console.log("[US] del state at failure id=" + id, { step, mapEntry: entryMap[id] })
                 ctx.toast.error("Could not remove (" + step + ")")
             }
         }
