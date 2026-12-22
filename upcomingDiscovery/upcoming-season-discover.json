@@ -1,7 +1,7 @@
 {
   "id": "upcoming-season-discover",
   "name": "Upcoming Season (Discover)",
-  "version": "1.0.25",
+  "version": "1.0.20",
   "language": "typescript",
   "type": "plugin",
   "description": "Adds an 'Upcoming season' row with next season's anime to the Discover page.",
@@ -17,8 +17,7 @@
     "version": "1",
     "permissions": {
       "scopes": [
-        "anilist",
-        "anilist-token"
+        "anilist"
       ],
       "allow": {
         "networkAccess": {
