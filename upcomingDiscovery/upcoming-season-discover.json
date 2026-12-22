@@ -1,7 +1,7 @@
 {
   "id": "upcoming-season-discover",
   "name": "Upcoming Season (Discover)",
-  "version": "1.0.11",
+  "version": "1.0.12",
   "language": "typescript",
   "type": "plugin",
   "description": "Adds an 'Upcoming season' row with next season's anime to the Discover page.",
@@ -16,13 +16,15 @@
   "plugin": {
     "version": "1",
     "permissions": {
-      "scopes": [],
+      "scopes": [
+        "anilist"
+      ],
       "allow": {
         "networkAccess": {
           "allowedDomains": [
             "graphql.anilist.co"
           ],
-          "reasoning": "Fetches next season anime list from the AniList API (one request per app session)."
+          "reasoning": "Fetches next season anime list from the AniList API (one request per app session; the + button adds to your list through the anilist scope)."
         }
       }
     }
