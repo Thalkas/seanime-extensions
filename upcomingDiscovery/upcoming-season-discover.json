@@ -1,10 +1,10 @@
 {
   "id": "upcoming-season-discover",
-  "name": "Upcoming Season (Discover)",
-  "version": "1.0.40",
+  "name": "Upcoming Season & Newly Added",
+  "version": "1.1.0",
   "language": "typescript",
   "type": "plugin",
-  "description": "Adds an 'Upcoming season' row with next season's anime to the Discover page.",
+  "description": "Adds 'Upcoming Season' and 'Newly Added' anime rows to Discover and Home pages with customizable filters.",
   "author": "Thalkas",
   "icon": "https://raw.githubusercontent.com/Thalkas/seanime-extensions/main/upcomingDiscovery/upcoming-season-discover-icon.png",
   "website": "",
@@ -17,16 +17,70 @@
     "version": "1",
     "permissions": {
       "scopes": [
-        "anilist"
+        "anilist",
+        "storage"
       ],
       "allow": {
         "networkAccess": {
           "allowedDomains": [
             "graphql.anilist.co"
           ],
-          "reasoning": "Fetches next season anime list from the AniList API (one request per app session; the + button adds to your list through the anilist scope)."
+          "reasoning": "Fetches upcoming season and newly added anime lists from the AniList API."
         }
       }
     }
+  },
+  "userConfig": {
+    "requiresConfig": false,
+    "version": 1,
+    "fields": [
+      {
+        "name": "formats",
+        "label": "Formats to show (comma-separated: MOVIE, TV, ONA, OVA, SPECIAL, TV_SHORT, MUSIC)",
+        "type": "text",
+        "default": "MOVIE, TV, ONA, OVA, SPECIAL"
+      },
+      {
+        "name": "max-items",
+        "label": "Max items per row (up to 150)",
+        "type": "text",
+        "default": "100"
+      },
+      {
+        "name": "in-list-behavior",
+        "label": "Anime already on your list (normal, last, or hide)",
+        "type": "select",
+        "default": "normal",
+        "options": [
+          { "value": "normal", "label": "Show normally" },
+          { "value": "last", "label": "Move to the end" },
+          { "value": "hide", "label": "Hide completely" }
+        ]
+      },
+      {
+        "name": "upcoming-discover",
+        "label": "Show 'Upcoming Season' on Discover",
+        "type": "switch",
+        "default": "true"
+      },
+      {
+        "name": "upcoming-home",
+        "label": "Show 'Upcoming Season' on Home",
+        "type": "switch",
+        "default": "false"
+      },
+      {
+        "name": "newly-added-discover",
+        "label": "Show 'Newly Added' at the end of Discover",
+        "type": "switch",
+        "default": "false"
+      },
+      {
+        "name": "newly-added-home",
+        "label": "Show 'Newly Added' at the end of Home",
+        "type": "switch",
+        "default": "false"
+      }
+    ]
   }
 }
