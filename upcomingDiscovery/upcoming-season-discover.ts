@@ -161,6 +161,7 @@ function init() {
         const AFTER_HEADING = "Best of Last Season"
         const HEADING_SEL = "h1,h2,h3,h4,h5,h6"
 
+
         // ---- icons (inline SVG as CSS background, so no extra DOM elements are needed) ----
         function svgUrl(svg: string): string {
             return 'url("data:image/svg+xml,' + encodeURIComponent(svg) + '")'
@@ -181,6 +182,10 @@ function init() {
         const ICON_HEART_GREEN = strokeIcon(HEART_PATH, "#4fbf86", 2.2)
         const ICON_HEART_LAV = strokeIcon(HEART_PATH, "#a5a8ff", 2.2)
         const ICON_PLUS = strokeIcon("<path d='M5 12h14M12 5v14'/>", "#d4d4d4", 2)
+        const ICON_TRASH = strokeIcon(
+            "<path d='M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6'/>",
+            "#f0787a", 2,
+        )
         const ICON_PLAY = svgUrl(SVG_HEAD + "fill='%23e5e5e5'><path d='M7 4l13 8-13 8z'/></svg>".replace("%23", "#"))
 
         const CSS =
@@ -214,7 +219,8 @@ function init() {
             ".usc-add{width:34px;height:34px;border-radius:50%;background:#171717 " + ICON_PLUS + " center/16px no-repeat;" +
             "color:#d4d4d4;display:flex;align-items:center;justify-content:center;font-size:16px;cursor:pointer}" +
             ".usc-add:hover{background-color:#262626}" +
-            ".usc-add.done{background-image:none}" +
+            ".usc-add.del{background-color:#262626;background-image:" + ICON_TRASH + "}" +
+            ".usc-st{margin-top:10px;text-align:center;font-size:13px;color:#777}" +
             ".usc-sc{height:27px;padding:0 13px;border-radius:14px;border:1px solid #222;background:#0f0f0f;" +
             "color:#4fbf86;font-weight:700;font-size:15px;display:flex;align-items:center;gap:6px}" +
             ".usc-sc:before{content:'';width:13px;height:13px;background:" + ICON_HEART_GREEN + " center/contain no-repeat}" +
@@ -225,6 +231,69 @@ function init() {
             "font-size:24px;line-height:1;cursor:pointer;opacity:0;transition:opacity .15s;z-index:6}" +
             ".usc-wrap:hover .usc-nav{opacity:1}" +
             ".usc-prev{left:8px}.usc-next{right:8px}"
+
+        const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+        function startText(m: any): string {
+            const d = m.startDate || {}
+            if (!d.year) return "Not yet released"
+            let t = ""
+            if (d.month) t += MONTHS[d.month - 1] + " "
+            if (d.day) t += d.day + ", "
+            return "Starts " + t + d.year
+        }
+
+        const STATUS_LABELS: { [k: string]: string } = {
+            CURRENT: "Currently watching",
+            PLANNING: "Planning",
+            COMPLETED: "Completed",
+            PAUSED: "Paused",
+            DROPPED: "Dropped",
+            REPEATING: "Rewatching",
+        }
+        function statusLabel(st: string): string {
+            return STATUS_LABELS[st] || st || ""
+        }
+
+        // ---- user's AniList list (read from Seanime's cache, no extra request) ----
+        let entryMap: { [id: number]: any } = {}
+        let cardRefs: { [id: number]: any } = {}
+
+        function readCollection(bypass: boolean): { [id: number]: any } {
+            const map: { [id: number]: any } = {}
+            try {
+                const col: any = $anilist.getAnimeCollection(bypass)
+                const lists: any[] = col && col.MediaListCollection && col.MediaListCollection.lists
+                    ? col.MediaListCollection.lists : []
+                for (let i = 0; i < lists.length; i++) {
+                    const entries: any[] = lists[i] && lists[i].entries ? lists[i].entries : []
+                    for (let j = 0; j < entries.length; j++) {
+                        const e = entries[j]
+                        if (e && e.media && e.media.id) map[e.media.id] = e
+                    }
+                }
+            } catch (e) {
+                console.error("[upcoming-season] reading collection failed: " + e)
+            }
+            return map
+        }
+
+        function refreshCard(id: number) {
+            const ref = cardRefs[id]
+            if (!ref) return
+            const e = entryMap[id]
+            if (e) {
+                ref.add.setAttribute("class", "usc-add del")
+                ref.add.setAttribute("title", "Delete from list")
+                ref.st.setText(statusLabel(e.status))
+                ref.p0.setText(String(e.progress || 0))
+            } else {
+                ref.add.setAttribute("class", "usc-add")
+                ref.add.setAttribute("title", "Add to list")
+                ref.st.setText(startText(ref.m))
+                ref.p0.setText("0")
+            }
+        }
 
         function formatText(f: string): string {
             return f === "TV_SHORT" ? "TV SHORT" : f || ""
@@ -249,6 +318,7 @@ function init() {
             const banner = m.bannerImage || cover
             const open = () => ctx.screen.navigateTo("/entry", { id: String(id) })
             const score = m.averageScore ? m.averageScore / 10 : 0
+            const entry = entryMap[id]
 
             const els = await Promise.all([
                 mk("div", "usc"),                                   // 0 card
@@ -264,15 +334,16 @@ function init() {
                 mk("div", "usc-d", cachedLabel + " - " + formatText(m.format)), // 10 date line
                 mk("div", "usc-w", "Watch"),                        // 11 watch button
                 mk("div", "usc-b"),                                 // 12 bottom row
-                mk("div", "usc-add"),                               // 13 add button
+                mk("div", entry ? "usc-add del" : "usc-add"),      // 13 add button
                 mk("div", score >= 8.5 ? "usc-sc hi" : "usc-sc", score ? score.toFixed(1) : ""), // 14 score
-                mk("span", "usc-p0", "0"),                          // 15 progress watched
+                mk("span", "usc-p0", String(entry ? (entry.progress || 0) : 0)), // 15 progress watched
                 mk("span", "usc-p1", "/" + (m.episodes || "?")),    // 16 progress total
+                mk("div", "usc-st", entry ? statusLabel(entry.status) : startText(m)), // 17 status / start date
             ])
             const card = els[0], poster = els[1], pTitle = els[2], pSub = els[3], pop = els[4]
             const ban = els[5], banImg = els[6], prog = els[7], title = els[8], psub = els[9]
             const date = els[10], watch = els[11], bottom = els[12]
-            const add = els[13], scoreEl = els[14], p0 = els[15], p1 = els[16]
+            const add = els[13], scoreEl = els[14], p0 = els[15], p1 = els[16], st = els[17]
 
             poster.setAttribute("src", cover)
             poster.setAttribute("alt", main)
@@ -300,6 +371,8 @@ function init() {
             if (sub) pop.append(psub)
             pop.append(date)
             pop.append(watch)
+            pop.append(st)
+            add.setAttribute("title", entry ? "Delete from list" : "Add to list")
             bottom.append(add)
             if (score) bottom.append(scoreEl)
             pop.append(bottom)
@@ -316,20 +389,60 @@ function init() {
             title.addEventListener("click", open)
             watch.addEventListener("click", open)
 
+            cardRefs[id] = { add: add, st: st, p0: p0, m: m }
             add.addEventListener("click", () => {
-                try {
-                    $anilist.addMediaToCollection([id])
-                    $anilist.refreshAnimeCollection()
-                    add.setAttribute("class", "usc-add done")
-                    add.setText("\u2713")
-                    ctx.toast.info("Added to Planning: " + main)
-                } catch (e) {
-                    console.error("[upcoming-season] add failed: " + e)
-                    ctx.toast.error("Could not add to your list")
-                }
+                onAddClick(m)
             })
 
             return card
+        }
+
+        // ---- list actions: + adds to Planning, trash removes from the list ----
+        function onAddClick(m: any) {
+            const id = m.id
+            if (entryMap[id]) {
+                deleteFromList(m)
+                return
+            }
+            try {
+                $anilist.addMediaToCollection([id])
+                $anilist.refreshAnimeCollection()
+                entryMap = readCollection(false)
+                if (!entryMap[id]) {
+                    entryMap[id] = { id: 0, status: "PLANNING", progress: 0, repeat: 0, score: 0 }
+                }
+                refreshCard(id)
+                ctx.toast.info("Added to Planning: " + pickTitle(m))
+            } catch (e) {
+                console.error("[upcoming-season] add failed: " + e)
+                ctx.toast.error("Could not add to your list")
+            }
+        }
+
+        function deleteFromList(m: any) {
+            const id = m.id
+            try {
+                // The entry id is needed for deleting; the one we hold may be a placeholder.
+                let e: any = entryMap[id]
+                if (!e || !e.id) {
+                    e = readCollection(false)[id]
+                }
+                if (e && e.id) {
+                    $anilist.deleteEntry(e.id)
+                } else {
+                    $anilist.refreshAnimeCollection()
+                    e = readCollection(false)[id]
+                    if (e && e.id) $anilist.deleteEntry(e.id)
+                }
+                $anilist.refreshAnimeCollection()
+                entryMap = readCollection(false)
+                delete entryMap[id]
+                refreshCard(id)
+                ctx.toast.info("Removed from your list: " + pickTitle(m))
+            } catch (err) {
+                console.error("[upcoming-season] delete failed: " + err)
+                ctx.toast.error("Could not remove the entry")
+            }
         }
 
         // ---- carousel (auto slide like the native rows) ----
@@ -409,6 +522,8 @@ function init() {
             injecting = true
             try {
                 removeSection()
+                entryMap = readCollection(false)
+                cardRefs = {}
                 await loadItems()
                 if (cachedItems.length === 0) {
                     log("no items, nothing to inject")
