@@ -421,27 +421,33 @@ function init() {
 
         function deleteFromList(m: any) {
             const id = m.id
+            let step = "start"
             try {
-                // The entry id is needed for deleting; the one we hold may be a placeholder.
-                let e: any = entryMap[id]
-                if (!e || !e.id) {
-                    e = readCollection(false)[id]
-                }
-                if (e && e.id) {
-                    $anilist.deleteEntry(e.id)
-                } else {
-                    $anilist.refreshAnimeCollection()
-                    e = readCollection(false)[id]
-                    if (e && e.id) $anilist.deleteEntry(e.id)
-                }
+                // Seanime's cached collection can be stale right after adding (its entry id is then
+                // rejected by AniList), so for deleting we ask AniList for the CURRENT entry.
+                step = "fetch fresh collection"
                 $anilist.refreshAnimeCollection()
-                entryMap = readCollection(false)
+                const fresh = readCollection(true)
+                const e: any = fresh[id]
+                log("delete: fresh entry for " + id + " = " + (e ? JSON.stringify({ id: e.id, status: e.status }) : "not found"))
+
+                if (e && e.id) {
+                    step = "deleteEntry(" + e.id + ")"
+                    $anilist.deleteEntry(Number(e.id))
+                    step = "refresh after delete"
+                    $anilist.refreshAnimeCollection()
+                    entryMap = readCollection(false)
+                } else {
+                    // Already not on the list -> just bring the card in sync.
+                    entryMap = fresh
+                }
                 delete entryMap[id]
+                step = "update card"
                 refreshCard(id)
                 ctx.toast.info("Removed from your list: " + pickTitle(m))
             } catch (err) {
-                console.error("[upcoming-season] delete failed: " + err)
-                ctx.toast.error("Could not remove the entry")
+                console.error("[upcoming-season] delete failed at '" + step + "': " + err)
+                ctx.toast.error("Could not remove (" + step + ")")
             }
         }
 
