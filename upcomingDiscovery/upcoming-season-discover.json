@@ -1,7 +1,7 @@
 {
   "id": "upcoming-season-discover",
   "name": "Upcoming Season & Newly Added",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "language": "typescript",
   "type": "plugin",
   "description": "Adds 'Upcoming Season' and 'Newly Added' anime rows to Discover and Home pages with customizable filters.",
@@ -32,7 +32,7 @@
   },
   "userConfig": {
     "requiresConfig": false,
-    "version": 2,
+    "version": 3,
     "fields": [
       {
         "name": "formats",
@@ -56,6 +56,18 @@
           { "value": "last", "label": "Move to the end" },
           { "value": "hide", "label": "Hide completely" }
         ]
+      },
+      {
+        "name": "autoplay-discover",
+        "label": "Discover: seconds between slides (0 = don't slide automatically)",
+        "type": "text",
+        "default": "5"
+      },
+      {
+        "name": "autoplay-home",
+        "label": "Home: seconds between slides (0 = don't slide automatically)",
+        "type": "text",
+        "default": "5"
       },
       {
         "name": "upcoming-discover",
