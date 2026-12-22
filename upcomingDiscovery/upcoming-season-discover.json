@@ -1,7 +1,7 @@
 {
   "id": "upcoming-season-discover",
   "name": "Upcoming Season (Discover)",
-  "version": "1.0.23",
+  "version": "1.0.30",
   "language": "typescript",
   "type": "plugin",
   "description": "Adds an 'Upcoming season' row with next season's anime to the Discover page.",
