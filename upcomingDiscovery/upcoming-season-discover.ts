@@ -30,7 +30,7 @@ function init() {
         const PER_PAGE = 50
         const MAX_PAGES = 2
         const FORMATS = ["TV", "TV_SHORT", "MOVIE", "ONA"]
-        const CACHE_MS = 6 * 60 * 60 * 1000
+        const FAIL_COOLDOWN_MS = 5 * 60 * 1000
         const SECTION_ATTR = "data-upcoming-season"
         const DEBUG = true
 
@@ -59,55 +59,66 @@ function init() {
         // DATA
         // ------------------------------------------------------------------
 
+        // In-memory cache: lives until Seanime is closed (or the plugin is reloaded).
+        // Leaving and re-entering Discover never calls AniList again.
         let cachedItems: any[] = []
-        let cachedAt = 0
+        let cachedKey = ""
         let cachedLabel = ""
+        let lastFailAt = 0
 
-        function loadItems() {
-            if (cachedItems.length > 0 && Date.now() - cachedAt < CACHE_MS) {
+        const QUERY =
+            "query($season:MediaSeason,$year:Int,$page:Int,$perPage:Int){" +
+            "Page(page:$page,perPage:$perPage){" +
+            "media(season:$season,seasonYear:$year,type:ANIME,isAdult:false," +
+            "format_in:[TV,TV_SHORT,MOVIE,ONA],sort:POPULARITY_DESC){" +
+            "id format title{romaji english userPreferred} coverImage{large extraLarge}" +
+            "}}}"
+
+        async function loadItems() {
+            const next = getNextSeason(new Date())
+            const key = next.season + next.year
+
+            // Already loaded for this season -> no request at all.
+            if (cachedItems.length > 0 && cachedKey === key) return
+
+            // A recent request failed -> do not hammer AniList, wait for the cooldown.
+            if (lastFailAt > 0 && Date.now() - lastFailAt < FAIL_COOLDOWN_MS) {
+                log("skipping request, cooling down after a failure")
                 return
             }
 
-            const next = getNextSeason(new Date())
-            const seen: { [id: number]: boolean } = {}
-            const items: any[] = []
+            try {
+                // One single request, directly to AniList (no queue of Seanime's own limiter).
+                const res: any = await ctx.fetch("https://graphql.anilist.co", {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                        "Accept": "application/json",
+                    },
+                    body: JSON.stringify({
+                        query: QUERY,
+                        variables: { season: next.season, year: next.year, page: 1, perPage: PER_PAGE },
+                    }),
+                })
+                const json: any = await res.json()
+                const media: any[] =
+                    json && json.data && json.data.Page && json.data.Page.media ? json.data.Page.media : []
 
-            for (let page = 1; page <= MAX_PAGES; page++) {
-                const res: any = $anilist.listAnime(
-                    page,
-                    undefined,              // search
-                    PER_PAGE,
-                    ["POPULARITY_DESC"],
-                    undefined,              // status
-                    undefined,              // genres
-                    undefined,              // averageScoreGreater
-                    undefined,              // extra param present in the real binding (not in docs)
-                    next.season as any,
-                    next.year,
-                    undefined,              // format
-                    false,                  // isAdult
-                )
-
-                log("listAnime page " + page + " keys: " + (res ? Object.keys(res).join(",") : "null"))
-                const pageData = res && res.Page ? res.Page : null
-                const media: any[] = pageData && pageData.media ? pageData.media : []
-
-                for (let i = 0; i < media.length; i++) {
-                    const m = media[i]
-                    if (!m || seen[m.id]) continue
-                    if (m.format && FORMATS.indexOf(m.format) === -1) continue
-                    seen[m.id] = true
-                    items.push(m)
+                if (media.length === 0) {
+                    lastFailAt = Date.now()
+                    log("empty/failed response: " + JSON.stringify(json && json.errors ? json.errors : json).slice(0, 300))
+                    return
                 }
 
-                const hasNext = pageData && pageData.pageInfo ? pageData.pageInfo.hasNextPage : false
-                if (!hasNext || items.length >= MAX_ITEMS) break
+                cachedItems = media.slice(0, MAX_ITEMS)
+                cachedKey = key
+                cachedLabel = seasonLabel(next.season) + " " + next.year
+                lastFailAt = 0
+                log("loaded " + cachedItems.length + " items for " + cachedLabel + " (cached until app closes)")
+            } catch (e) {
+                lastFailAt = Date.now()
+                console.error("[upcoming-season] request failed: " + e)
             }
-
-            cachedItems = items.slice(0, MAX_ITEMS)
-            cachedAt = Date.now()
-            cachedLabel = seasonLabel(next.season) + " " + next.year
-            log("loaded " + cachedItems.length + " items for " + cachedLabel)
         }
 
         // ------------------------------------------------------------------
@@ -179,7 +190,7 @@ function init() {
             injecting = true
             try {
                 removeSection()
-                loadItems()
+                await loadItems()
                 if (cachedItems.length === 0) {
                     log("no items, nothing to inject")
                     return
